@@ -123,6 +123,77 @@ app.post("/api/register", async (req, res) => {
   }
 });
 
+// User login route
+app.post("/api/login", async (req, res) => {
+  const { email, password } = req.body || {};
+
+  // Check that both email and password are provided and are strings
+  if (typeof email !== "string" || typeof password !== "string") {
+    return res.status(400).json({
+      message: "Please provide email and password.",
+    });
+  }
+
+  // Remove extra spaces from email and convert it to lowercase
+  const cleanedEmail = email.trim().toLowerCase();
+
+  if (!cleanedEmail || !password) {
+    return res.status(400).json({
+      message: "Please provide email and password.",
+    });
+  }
+
+  try {
+    // Look up the user by email using a parameterized SQL query (synchronous)
+    const user = db
+      .prepare("SELECT id, name, email, password_hash FROM users WHERE email = ?")
+      .get(cleanedEmail);
+
+    if (!user) {
+      return res.status(401).json({
+        message: "Invalid email or password.",
+      });
+    }
+
+    // Compare the entered password with the stored password hash
+    const isPasswordValid = await bcrypt.compare(password, user.password_hash);
+
+    if (!isPasswordValid) {
+      return res.status(401).json({
+        message: "Invalid email or password.",
+      });
+    }
+
+    // Regenerate the session ID before saving user data to prevent session fixation
+    req.session.regenerate((error) => {
+      if (error) {
+        console.error("Session regeneration error:", error);
+        return res.status(500).json({
+          message: "Unable to create login session.",
+        });
+      }
+
+      // Save the logged-in user's ID in the session
+      req.session.userId = user.id;
+
+      // Return safe user details (never password or password_hash)
+      return res.status(200).json({
+        message: "Login successful!",
+        user: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+        },
+      });
+    });
+  } catch (error) {
+    console.error("Login error:", error);
+    return res.status(500).json({
+      message: "Something went wrong during login.",
+    });
+  }
+});
+
 // Start the server on the port from .env, or default to 3000
 const PORT = process.env.PORT || 3000;
 
