@@ -280,6 +280,118 @@ app.post("/api/logout", (req, res) => {
   });
 });
 
+// Add one or multiple tasks route
+app.post("/api/tasks", (req, res) => {
+  // Check if the user is logged in using the session
+  if (!req.session || !req.session.userId) {
+    return res.status(401).json({
+      message: "Not authenticated. Please login first.",
+    });
+  }
+
+  const body =
+    req.body && typeof req.body === "object" && !Array.isArray(req.body)
+      ? req.body
+      : {};
+
+  // Detect whether the request sends multiple tasks ({ tasks: [...] }) or a single task
+  const isMultiple = body.tasks !== undefined;
+
+  if (isMultiple && (!Array.isArray(body.tasks) || body.tasks.length === 0)) {
+    return res.status(400).json({
+      message: "Please provide at least one task in the tasks list.",
+    });
+  }
+
+  // Put single or multiple tasks into one list so we can validate them the same way
+  const rawTasks = isMultiple ? body.tasks : [body];
+  const cleanedTasks = [];
+
+  for (let i = 0; i < rawTasks.length; i++) {
+    const item = rawTasks[i];
+
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return res.status(400).json({
+        message: "Each task must be an object with a title.",
+      });
+    }
+
+    const { title, description } = item;
+
+    // Validate that title is provided and is not empty
+    if (typeof title !== "string" || !title.trim()) {
+      return res.status(400).json({
+        message: isMultiple
+          ? `Task ${i + 1} must have a non-empty title.`
+          : "Please provide a task title.",
+      });
+    }
+
+    // Validate description if it is provided
+    if (
+      description !== undefined &&
+      description !== null &&
+      typeof description !== "string"
+    ) {
+      return res.status(400).json({
+        message: isMultiple
+          ? `Task ${i + 1} description must be text.`
+          : "Description must be text.",
+      });
+    }
+
+    cleanedTasks.push({
+      title: title.trim(),
+      description: typeof description === "string" ? description.trim() : "",
+    });
+  }
+
+  // Always get the task owner's ID from the session, never from req.body
+  const userId = req.session.userId;
+
+  try {
+    const insertStmt = db.prepare(
+      "INSERT INTO tasks (user_id, title, description) VALUES (?, ?, ?)"
+    );
+    const selectStmt = db.prepare(
+      "SELECT id, user_id, title, description, status, created_at FROM tasks WHERE id = ?"
+    );
+
+    // Use a transaction so either all tasks are saved or none are saved if an error occurs
+    const insertTasks = db.transaction((tasksList) => {
+      const createdTasks = [];
+
+      for (const task of tasksList) {
+        // SQLite automatically sets status to 'Pending' and created_at to current time
+        const result = insertStmt.run(userId, task.title, task.description);
+        const createdTask = selectStmt.get(result.lastInsertRowid);
+        createdTasks.push(createdTask);
+      }
+
+      return createdTasks;
+    });
+
+    const createdTasks = insertTasks(cleanedTasks);
+
+    if (isMultiple) {
+      return res.status(201).json({
+        message: "Tasks added successfully!",
+        tasks: createdTasks,
+      });
+    }
+
+    return res.status(201).json({
+      message: "Task added successfully!",
+      task: createdTasks[0],
+    });
+  } catch (error) {
+    console.error("Add task error:", error);
+    return res.status(500).json({
+      message: "Something went wrong while adding the task(s).",
+    });
+  }
+});
+
 // Start the server on the port from .env, or default to 3000
 const PORT = process.env.PORT || 3000;
 
